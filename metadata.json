@@ -1,0 +1,6 @@
+{
+  "name": "Plug Point",
+  "description": "Automatically detect and log phone charging sessions in the background to monitor average rate, charger types, and battery health.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
