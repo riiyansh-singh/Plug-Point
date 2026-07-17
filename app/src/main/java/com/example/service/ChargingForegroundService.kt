@@ -61,6 +61,9 @@ class ChargingForegroundService : Service() {
 
     private var isSimulated = false
 
+    private var pollingJob: kotlinx.coroutines.Job? = null
+    private var simulationJob: kotlinx.coroutines.Job? = null
+
     companion object {
         private const val CHANNEL_ID = "charging_session_channel"
         private const val NOTIFICATION_ID = 1101
@@ -123,7 +126,12 @@ class ChargingForegroundService : Service() {
         android.util.Log.d("ChargingForegroundService", "onStartCommand started: simulate=$simulate")
 
         try {
-            // Determine initial charging parameters
+            // Save any active previous session before refreshing/restarting state
+            if (startTime > 0L && samples.isNotEmpty()) {
+                saveSessionToDb()
+            }
+
+            // Determine initial charging parameters and reset states
             if (isSimulated) {
                 isSimulated = true
                 chargerType = intent?.getStringExtra("EXTRA_CHARGER_TYPE") ?: "AC"
@@ -132,10 +140,12 @@ class ChargingForegroundService : Service() {
                 currentPercent = startPercent
                 currentTemp = 28.5f
                 currentVoltage = 3800
+                samples.clear()
                 samples.add(BatterySample(startTime, startPercent, currentTemp, currentVoltage))
                 
                 // Start simulation coroutine loop
-                serviceScope.launch {
+                simulationJob?.cancel()
+                simulationJob = serviceScope.launch {
                     try {
                         simulateChargingLoop()
                     } catch (e: Exception) {
@@ -143,7 +153,19 @@ class ChargingForegroundService : Service() {
                     }
                 }
             } else {
+                startTime = 0L
+                startPercent = 0
+                currentPercent = 0
+                currentTemp = 25f
+                currentVoltage = 3700
+                samples.clear()
+
                 // Register receiver for real-time battery broadcasts with robust try-catch
+                try {
+                    unregisterReceiver(batteryReceiver)
+                } catch (e: Exception) {
+                    // Ignore if not registered yet
+                }
                 try {
                     registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 } catch (e: Exception) {
@@ -153,7 +175,7 @@ class ChargingForegroundService : Service() {
 
             // Start Foreground immediately to satisfy service constraints with full safety block
             try {
-                startForeground(NOTIFICATION_ID, buildNotification("Plug Point: Session Started", "Gathering charging stats..."))
+                startForeground(NOTIFICATION_ID, buildNotification("Plugged in for 0 minutes", "Gathering charging stats..."))
             } catch (e: Exception) {
                 android.util.Log.e("ChargingForegroundService", "Foreground service start failed (potential background restriction): ${e.message}", e)
                 // Fallback to updating live state/notifications on best-effort basis
@@ -168,7 +190,8 @@ class ChargingForegroundService : Service() {
         }
 
         // Start polling coroutine loop for graphs
-        serviceScope.launch {
+        pollingJob?.cancel()
+        pollingJob = serviceScope.launch {
             try {
                 while (true) {
                     delay(60000) // Sample once every 60 seconds
@@ -207,6 +230,7 @@ class ChargingForegroundService : Service() {
     }
 
     private fun recordBatterySample() {
+        if (startTime == 0L) return
         val timestamp = if (isSimulated) {
             val samplesCount = samples.size
             val interval = getPretendIntervalMs()
@@ -220,6 +244,7 @@ class ChargingForegroundService : Service() {
     }
 
     private fun calculateRateAndETA(): Pair<Double, Int> {
+        if (startTime == 0L) return Pair(0.0, -1)
         val elapsedMillis = if (isSimulated) {
             val samplesCount = samples.size - 1
             val interval = getPretendIntervalMs()
@@ -269,16 +294,20 @@ class ChargingForegroundService : Service() {
                 val samplesCount = samples.size - 1
                 val interval = getPretendIntervalMs()
                 if (samplesCount > 0) samplesCount * interval else 0L
-            } else {
+            } else if (startTime > 0L) {
                 System.currentTimeMillis() - startTime
+            } else {
+                0L
             }
             val elapsedMinutes = elapsedMillis / 60000
 
+            val minStr = if (elapsedMinutes == 1L) "minute" else "minutes"
+            val titleText = "Plugged in for $elapsedMinutes $minStr"
             val etaStr = if (eta >= 0) "$eta mins to 100%" else "Calculating ETA..."
-            val contentText = "$currentPercent% • Plugged for $elapsedMinutes mins • $chargerType • $etaStr"
+            val contentText = "$currentPercent% • $etaStr • $chargerType"
             
             try {
-                notificationManager?.notify(NOTIFICATION_ID, buildNotification("Plug Point: Charging", contentText))
+                notificationManager?.notify(NOTIFICATION_ID, buildNotification(titleText, contentText))
             } catch (ne: Exception) {
                 android.util.Log.e("ChargingForegroundService", "Failed to update notification: ${ne.message}", ne)
             }
@@ -319,8 +348,9 @@ class ChargingForegroundService : Service() {
             .setContentIntent(pendingIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
             .build()
     }
 
@@ -329,25 +359,18 @@ class ChargingForegroundService : Service() {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "Charging Session Tracker",
-                NotificationManager.IMPORTANCE_LOW
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
                 description = "Tracks charging session statistics in the background"
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             notificationManager?.createNotificationChannel(channel)
         }
     }
 
-    override fun onDestroy() {
-        android.util.Log.d("ChargingForegroundService", "onDestroy called")
-        if (!isSimulated) {
-            try {
-                unregisterReceiver(batteryReceiver)
-            } catch (e: Exception) {
-                android.util.Log.w("ChargingForegroundService", "Failed to unregister receiver: ${e.message}")
-            }
-        }
+    private fun saveSessionToDb() {
+        if (startTime == 0L || startPercent == 0 || samples.isEmpty()) return
         
-        // Finalize the charging session and store it in Room!
         val endTime = if (isSimulated) {
             val samplesCount = samples.size - 1
             val interval = getPretendIntervalMs()
@@ -371,7 +394,7 @@ class ChargingForegroundService : Service() {
                     chargerType = chargerType,
                     completedToFull = completedToFull,
                     avgRatePercentPerMin = avgRate,
-                    samplesJson = ChargingSession.serializeSamples(samples)
+                    samplesJson = ChargingSession.serializeSamples(ArrayList(samples))
                 )
 
                 serviceScope.launch {
@@ -404,6 +427,19 @@ class ChargingForegroundService : Service() {
                 android.util.Log.e("ChargingForegroundService", "Failed to build session data: ${e.message}", e)
             }
         }
+    }
+
+    override fun onDestroy() {
+        android.util.Log.d("ChargingForegroundService", "onDestroy called")
+        if (!isSimulated) {
+            try {
+                unregisterReceiver(batteryReceiver)
+            } catch (e: Exception) {
+                android.util.Log.w("ChargingForegroundService", "Failed to unregister receiver: ${e.message}")
+            }
+        }
+        
+        saveSessionToDb()
 
         try {
             serviceScope.cancel()

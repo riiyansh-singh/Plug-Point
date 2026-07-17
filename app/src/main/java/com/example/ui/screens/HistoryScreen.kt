@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,7 +19,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowForwardIos
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ElectricalServices
 import androidx.compose.material.icons.filled.History
@@ -190,6 +191,25 @@ fun SessionRowItem(session: ChargingSession, themeStyle: ThemeStyle, onClick: ()
     val deltaPercent = session.endPercent - session.startPercent
     val sdf = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
 
+    val samples = remember(session) { session.getBatterySamples() }
+    val maxTemp = remember(samples) { samples.maxOfOrNull { it.temperature } ?: 0f }
+    
+    val issues = remember(session, maxTemp) {
+        val list = mutableListOf<String>()
+        if (session.startPercent < 15) {
+            list.add("Deep discharge (started at ${session.startPercent}%)")
+        }
+        if (session.completedToFull || session.endPercent >= 95) {
+            list.add("High voltage stress (ended at ${session.endPercent}%)")
+        }
+        if (maxTemp > 38f) {
+            list.add("High heat (${String.format("%.1f", maxTemp)}°C)")
+        }
+        list
+    }
+    
+    val isGood = issues.isEmpty()
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -199,71 +219,156 @@ fun SessionRowItem(session: ChargingSession, themeStyle: ThemeStyle, onClick: ()
         border = BorderStroke(1.dp, themeStyle.border),
         onClick = onClick
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(16.dp)
         ) {
+            // Header: Status Badge and Date
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Circular charger symbol indicator
+                // Color-coded badge for 'Good' or 'Needs Attention'
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(
-                            color = if (session.completedToFull) themeStyle.batteryOk.copy(alpha = 0.15f) else themeStyle.primary.copy(alpha = 0.15f),
-                            shape = CircleShape
-                        ),
-                    contentAlignment = Alignment.Center
+                            if (isGood) themeStyle.batteryOk.copy(alpha = 0.15f)
+                            else themeStyle.batteryWarn.copy(alpha = 0.15f)
+                        )
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Icon(
-                        imageVector = if (session.completedToFull) Icons.Default.CheckCircle else Icons.Default.ElectricalServices,
-                        contentDescription = null,
-                        tint = if (session.completedToFull) themeStyle.batteryOk else themeStyle.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(
+                                    if (isGood) themeStyle.batteryOk else themeStyle.batteryWarn,
+                                    CircleShape
+                                )
+                        )
+                        Text(
+                            text = if (isGood) "Good Session" else "Needs Attention",
+                            color = if (isGood) themeStyle.batteryOk else themeStyle.batteryWarn,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
 
-                Column {
-                    Text(
-                        text = "+$deltaPercent% • ${session.chargerType}",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = themeStyle.textPrimary
-                    )
-                    Text(
-                        text = sdf.format(Date(session.startTime)),
-                        fontSize = 11.sp,
-                        color = themeStyle.textSecondary
+                // Date
+                Text(
+                    text = sdf.format(Date(session.startTime)),
+                    fontSize = 11.sp,
+                    color = themeStyle.textSecondary,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            // Main stats row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Left details: Charger Type & Battery Delta
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .background(
+                                color = themeStyle.primary.copy(alpha = 0.12f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ElectricalServices,
+                            contentDescription = null,
+                            tint = themeStyle.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    Column {
+                        Text(
+                            text = "+$deltaPercent% charged",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = themeStyle.textPrimary
+                        )
+                        Text(
+                            text = "${session.chargerType} charger • $durationMin mins",
+                            fontSize = 13.sp,
+                            color = themeStyle.textSecondary
+                        )
+                    }
+                }
+
+                // Right details: Rates & Chevron
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = String.format("%.2f%%/m", session.avgRatePercentPerMin),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = themeStyle.primary
+                        )
+                        Text(
+                            text = "charge rate",
+                            fontSize = 10.sp,
+                            color = themeStyle.textSecondary
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForwardIos,
+                        contentDescription = "View Details",
+                        tint = themeStyle.textSecondary.copy(alpha = 0.6f),
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = "${durationMin}m",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Habits/Health explanation text
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        color = (if (isGood) themeStyle.batteryOk else themeStyle.batteryWarn).copy(alpha = 0.05f),
+                        shape = RoundedCornerShape(8.dp)
                     )
-                    Text(
-                        text = String.format("%.2f%%/m", session.avgRatePercentPerMin),
-                        fontSize = 11.sp,
-                        color = themeStyle.primary,
-                        fontWeight = FontWeight.Medium
+                    .border(
+                        width = 1.dp,
+                        color = (if (isGood) themeStyle.batteryOk else themeStyle.batteryWarn).copy(alpha = 0.1f),
+                        shape = RoundedCornerShape(8.dp)
                     )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Icon(
-                    imageVector = Icons.Default.ArrowForwardIos,
-                    contentDescription = null,
-                    tint = themeStyle.textSecondary,
-                    modifier = Modifier.size(12.dp)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = if (isGood) {
+                        "✨ Healthy charging! You unplugged before reaching maximum voltage limits and avoided deep battery depletion."
+                    } else {
+                        "⚠️ Stressors: ${issues.joinToString(", ")}. Keeping charge between 20-80% prevents premature cell aging."
+                    },
+                    fontSize = 11.5.sp,
+                    color = if (isGood) themeStyle.batteryOk else themeStyle.batteryWarn.copy(alpha = 0.9f),
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium
                 )
             }
         }

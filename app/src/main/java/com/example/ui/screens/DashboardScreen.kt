@@ -3,6 +3,12 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -463,6 +469,27 @@ fun LiveChargingCard(state: LiveChargingState, themeStyle: ThemeStyle) {
         }
     }
 
+    // Soft, breathing animation (pulsating scale and opacity)
+    val infiniteTransition = rememberInfiniteTransition(label = "breathing")
+    val scale by infiniteTransition.animateFloat(
+        initialValue = 0.92f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scale"
+    )
+    val alpha by infiniteTransition.animateFloat(
+        initialValue = 0.5f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "alpha"
+    )
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -498,7 +525,9 @@ fun LiveChargingCard(state: LiveChargingState, themeStyle: ThemeStyle) {
                             imageVector = Icons.Default.BatteryChargingFull,
                             contentDescription = "Charging",
                             tint = themeStyle.primary,
-                            modifier = Modifier.size(14.dp)
+                            modifier = Modifier
+                                .size(14.dp)
+                                .graphicsLayer { this.alpha = alpha }
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
@@ -520,23 +549,49 @@ fun LiveChargingCard(state: LiveChargingState, themeStyle: ThemeStyle) {
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text(
-                            text = "${state.currentPercent}%",
-                            fontSize = 46.sp,
-                            fontWeight = FontWeight.Black,
-                            color = Color.White,
-                            lineHeight = 46.sp
-                        )
-                        Text(
-                            text = "${state.chargerType} Charger Connected",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = themeStyle.textSecondary
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        // Prominent breathing charging icon container
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(50.dp)
+                                .graphicsLayer {
+                                    scaleX = scale
+                                    scaleY = scale
+                                    this.alpha = alpha
+                                }
+                                .background(themeStyle.primary.copy(alpha = 0.15f), CircleShape)
+                                .border(1.5.dp, themeStyle.primary.copy(alpha = 0.4f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Bolt,
+                                contentDescription = "Active breathing charging icon",
+                                tint = themeStyle.primary,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = "${state.currentPercent}%",
+                                fontSize = 46.sp,
+                                fontWeight = FontWeight.Black,
+                                color = Color.White,
+                                lineHeight = 46.sp
+                            )
+                            Text(
+                                text = "${state.chargerType} Charger Connected",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = themeStyle.textSecondary
+                            )
+                        }
                     }
 
                     Column(horizontalAlignment = Alignment.End) {
